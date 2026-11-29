@@ -314,12 +314,15 @@ def get_all_products(background_tasks: BackgroundTasks,
     host: str = Query(None, description="Filter products by router IP address"),
 ):
     query = db.query(Products).order_by(desc(Products.id))
+    router = None
     if host:
         router = db.query(RouterInfo).filter(RouterInfo.hostname == host).first()
         if not router:
             return ProductsListResponse(message=f"No router found with hostname {host}", products=[])
         query = query.filter(Products.router_id == router.id)
     products = query.all()
+    if router is None:
+        raise HTTPException(status_code=404, detail="Router not found")
     mikrotik_op = MikrotikOperation(router=router)
     background_tasks.add_task(mikrotik_op.fetch_hotspot_details())
     product_responses = [
