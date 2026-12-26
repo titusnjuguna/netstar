@@ -69,4 +69,13 @@ class VoucherPayment(Base):
     product_id = Column(Integer, ForeignKey("products.id"))
     products = relationship("Products", backref="voucher_payments")
     created_at = Column(DateTime, default=datetime.now())
- 
+
+class UtilityAccount(Base):
+    __tablename__ = 'utility_accounts'
+    id = Column(Integer, primary_key=True, index=True)
+    account_number = Column(String)
+    pb_balance = Column(Float, default=0.0)
+    bulk_balance = Column(Float, default=0.0)
+    created_at = Column(DateTime, default=datetime.now())
+    updated_at = Column(DateTime, default=datetime.now(), onupdate=datetime.now())
+    

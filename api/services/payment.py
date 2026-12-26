@@ -1,7 +1,7 @@
 import os
 from dotenv import load_dotenv
 import requests
-from api.models.payment import HotspotPayments, PaymentConfig,PaymentDisbursement
+from api.models.payment import HotspotPayments, PaymentConfig,PaymentDisbursement,UtilityAccount
 from api.models.settings import MpesaConfig
 from api.schemas.payment import PaymentConfigRequest, PaymentConfigResponse, PayRequest
 from sqlalchemy.orm import Session
@@ -33,7 +33,45 @@ def mpesa_authentication(till_number,db):
         return response.json().get("access_token")
     else:
         return None 
-    
+
+def get_mpesa_account_balance(till_number,db):
+    token=mpesa_authentication(db=db,till_number=till_number)
+    if token:
+        url = os.getenv("MPESA_ACCOUNT_BALANCE_URL","https://api.safaricom.co.ke/mpesa/accountbalance/v1/query")
+        headers = {'Content-Type': 'application/json', 'Authorization': f"Bearer {token}" }
+        payload = {
+            "Initiator": os.getenv("MPESA_INITIATOR_NAME"),
+            "SecurityCredential": os.getenv("MPESA_SECURITY_CREDENTIAL"),
+            "CommandID": "AccountBalance",
+            "PartyA": till_number,
+            "IdentifierType": "4",
+            "Remarks": "Account Balance Check",
+            "QueueTimeOutURL": os.getenv("MPESA_QUEUE_TIMEOUT_URL"),
+            "ResultURL": os.getenv("MPESA_RESULT_URL")
+        }
+        response = requests.request("POST", url, headers=headers, json=payload)
+        if response.status_code == 200:
+            pb_balance = response.json().get("Result", {}).get("AccountBalance", 0.0)
+            bulk_balance = response.json().get("Result", {}).get("AvailableBalance", 0.0)
+            entry = db.query(UtilityAccount).filter(UtilityAccount.account_number == till_number).first()
+            if entry:
+                entry.pb_balance = pb_balance
+                entry.bulk_balance = bulk_balance
+                entry.updated_at = datetime.now()
+            else:
+                new_entry = UtilityAccount(
+                    account_number=till_number,
+                    pb_balance=pb_balance,
+                    bulk_balance=bulk_balance
+                )
+                db.add(new_entry)
+            db.commit()
+            return True
+        else:
+            print(f"Failed to retrieve account balance: {response.text}")
+            return False
+   
+
 def stk_push_request(amount,phone,till_number,product_id,db):
     token=mpesa_authentication(db=db,till_number=till_number)
     session_ref= generate_secure_random_string(length=10)

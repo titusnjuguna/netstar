@@ -23,7 +23,7 @@ from api.models.setup import Products, RouterInfo
 from api.models.admin import Clients
 from api.models.users import User
 from api.schemas.admin import SuperAdminDashboardResponse
-from api.services.payment import stk_push_request
+from api.services.payment import get_mpesa_account_balance, stk_push_request
 from api.services.setup import MikrotikOperation
 from api.services.auth import verify_token
 from api.services.sms import send_withdrawal_otp
@@ -113,7 +113,14 @@ async def b2c_callback(request: Request, db: Session = Depends(get_db)):
         val = item.get("Value")
         if key:
             result_params[key] = val
-
+    
+    try:
+        till_number = payment.user.router.till_number if payment and payment.user and payment.user.router else None
+        if till_number:
+            get_mpesa_account_balance(till_number,db)
+        print(f"Updated account balance for till number: {till_number}")
+    except Exception as e:
+        print(f"Error fetching account balance: {e}")
     raw_bulk = (
         result_params.get("B2CWorkingAccountAvailableFunds")
         or result_params.get("B2CUtilityAccountAvailableFunds")
@@ -159,6 +166,7 @@ async def payment_callback_url(request: Request, db: Session = Depends(get_db)):
     payment = db.query(HotspotPayments).filter(
         HotspotPayments.CheckoutRequestID == checkout_id
     ).first()
+    utility = db.query(UtilityAccount).filter(UtilityAccount.account_number==4328865)
 
     if not payment:
         # Safaricom expects 200 regardless — log and ack
@@ -196,14 +204,17 @@ async def payment_callback_url(request: Request, db: Session = Depends(get_db)):
     # Fraud check: paid amount must be >= expected amount
     if paid_amount is not None and float(paid_amount) < float(payment.amount):
         payment.transaction_ref = f"FRAUD:paid={paid_amount},expected={payment.amount}"
-    
         db.commit()
         print(f"FRAUD detected: checkout={checkout_id} paid={paid_amount} expected={payment.amount}")
         return GeneralResponse(message="ok", success=True, code=200)
-
     payment.transaction_ref = receipt
     payment.payment_date = datetime.now()
     payment.paybill_balance = paybill_balance
+    if not utility:
+        utility=UtilityAccount(account_number=4328865,pb_balance=paybill_balance,bulk_balance=0)
+        db.add(utility)
+        db.commit()
+    utility.pb_balance=paybill_balance
     db.commit()
     return GeneralResponse(message="ok", success=True, code=200)
 

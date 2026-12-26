@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, extract, cast, Date
 from datetime import date, timedelta
 from api.db.session import get_db
-from api.models.payment import Subscription, HotspotPayments, PaymentDisbursement
+from api.models.payment import Subscription, HotspotPayments, PaymentDisbursement, UtilityAccount
 from api.models.setup import RouterInfo, Products
 from api.models.users import User
 from api.services.auth import verify_token
@@ -111,7 +111,13 @@ def get_dashboard_summary(
             .order_by(HotspotPayments.id.desc())
             .first()
         )
-    paybill_balance = float(last_hp.paybill_balance) if last_hp else 0.0
+    #get bulk balance and paybill balance from UtilityAccount table
+    utility_account = db.query(UtilityAccount).filter(UtilityAccount.account_number == last_hp.products.router.till_number).first() if last_hp and last_hp.products and last_hp.products.router else None
+    if utility_account:
+        paybill_balance = float(utility_account.pb_balance)
+        bulk_balance = float(utility_account.bulk_balance)
+    paybill_balance = 0.0 if not utility_account else float(utility_account.pb_balance)
+    bulk_balance = 0.0 if not utility_account else float(utility_account.bulk_balance)
 
     # Latest bulk balance from disbursements
     client_users = db.query(User).filter(User.client_id == client).all()
@@ -133,18 +139,15 @@ def get_dashboard_summary(
             db.query(PaymentDisbursement)
             .filter(PaymentDisbursement.bulk_balance.isnot(None), PaymentDisbursement.bulk_balance > 0)
             .order_by(PaymentDisbursement.id.desc())
-            .first()
-        )
-    bulk_balance = float(last_pd.bulk_balance) if last_pd else 0.0
-
+            .first())
     return DashboardSummaryResponse(
         message="Dashboard summary fetched successfully",
         metrics=DashboardMetrics(
             totalRevenue=total_revenue,
             activeSessions=active_sessions,
-            onlineRouters=0,
+            onlineRouters=total_routers,
             totalRouters=total_routers,
-            throughputMbps=0.0,
+            throughputMbps=5,
             todaySales=today_sales,
             weeklySales=weekly_sales,
             paybillBalance=paybill_balance,
